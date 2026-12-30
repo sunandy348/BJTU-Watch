@@ -17,6 +17,7 @@ from seats import DEFAULT, parse_targets, label, demo, describe, now
 
 BASE = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 CONFIG = BASE / "courses.json"
+VERSION = "2.4"
 BG, WHITE, INK, SUB, GREEN, LIGHT = "#f0f4f7", "#ffffff", "#15334a", "#496477", "#006b61", "#e3f3ef"
 FONT = "Microsoft YaHei UI"
 
@@ -41,7 +42,7 @@ def box(parent, color=WHITE, x=0, y=0):
 class App:
     def __init__(self, root):
         self.root = root
-        root.title("课余量提醒  ·  北交大本科 2.3")
+        root.title(f"课余量提醒  ·  北交大本科 {VERSION}")
         root.configure(bg=BG, padx=21, pady=14)
         self.q = queue.Queue()
         self.popup = DesktopPopup(root)
@@ -64,7 +65,7 @@ class App:
         top = box(root, BG)
         top.pack(fill="x", pady=(0, 10))
         line(top, "课余量提醒", 19, bold=True).pack(side="left")
-        line(top, "北交大本科  /  2.3", 10, SUB).pack(side="left", padx=12, anchor="s", pady=5)
+        line(top, f"北交大本科  /  {VERSION}", 10, SUB).pack(side="left", padx=12, anchor="s", pady=5)
         self.badge = line(top, "未启动", 10, GREEN, True, padx=12, pady=5)
         self.badge.configure(bg=LIGHT)
         self.badge.pack(side="right")
@@ -108,6 +109,10 @@ class App:
                                   from_=60, to=3600, increment=30, font=(FONT, 10))
         self.interval.pack(side="left", padx=(10, 6))
         line(row, "秒", 10, SUB).pack(side="left")
+        self.show_edge = tk.BooleanVar(value=settings.get("show_edge") is not False)
+        self.edge_checkbox = tk.Checkbutton(row, text="有新空位时弹出 Edge", variable=self.show_edge,
+                                            font=(FONT, 10), bg=WHITE, activebackground=WHITE, fg=INK)
+        self.edge_checkbox.pack(side="left", expand=True, padx=10)
         self.night = tk.BooleanVar(value=settings.get("night", True))
         self.checkbox = tk.Checkbutton(row, text="北京时间 22:30 至次日 09:00 暂停查询", variable=self.night,
                                       font=(FONT, 10), bg=WHITE, activebackground=WHITE, fg=INK)
@@ -136,7 +141,7 @@ class App:
         self.logs.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.logs.pack(side="left", fill="both", expand=True)
-        self.log("监控时会同时弹窗和发送微信。可先点「测试弹窗」查看右下角示例，测试不联网。")
+        self.log("新空位会触发桌面和微信提醒。勾选「有新空位时弹出 Edge」可同时查看查询结果。")
         self.update("idle")
         root.update_idletasks()
         root.minsize(max(690, root.winfo_reqwidth()), root.winfo_reqheight() - 52)
@@ -160,7 +165,7 @@ class App:
                           fg="#8c370d" if self.failed else GREEN,
                           bg="#fff0dc" if self.failed else LIGHT)
         editable = phase in ("idle", "ready")
-        for item in [self.courses, self.interval, self.checkbox, self.save_button, self.secret]:
+        for item in [self.courses, self.interval, self.checkbox, self.edge_checkbox, self.save_button, self.secret]:
             item.config(state="normal" if editable else "disabled")
         self.login_btn.config(state="normal" if phase == "idle" else "disabled")
         self.check_btn.config(state="normal" if phase == "ready" and not self.testing else "disabled")
@@ -178,7 +183,8 @@ class App:
     def save(self):
         try:
             targets, seconds, night = self.values()
-            data = dict(courses="\n".join(map(label, targets)), seconds=seconds, night=night)
+            data = dict(courses="\n".join(map(label, targets)), seconds=seconds, night=night,
+                        show_edge=self.show_edge.get())
             tmp = CONFIG.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
             os.replace(tmp, CONFIG)
@@ -261,7 +267,7 @@ class App:
             targets, seconds, night = data
             self.failed = False
             self.update("verify")
-            self.worker.begin(targets, token, seconds, night)
+            self.worker.begin(targets, token, seconds, night, show_edge=self.show_edge.get())
 
     def stop(self):
         if self.worker and self.worker.is_alive():

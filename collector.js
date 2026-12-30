@@ -1,6 +1,6 @@
-() => {
+(onRow) => {
   'use strict';
-  // 由 Playwright 在当前页面或同源框架内调用。仅读取布局及表格文字。
+  // 默认仅读取布局及表格文字。提醒时可在页面内保留与解析结果对应的行。
   const visible = el => el.getClientRects().length > 0 &&
     (el.checkVisibility
       ? el.checkVisibility({ checkVisibilityCSS: true, checkOpacity: true })
@@ -80,7 +80,9 @@
       if (!code || !section || !/^[A-Z0-9._-]+$/.test(code) || !/^[A-Z0-9._-]+$/.test(section)) continue;
       const raw = values[q];
       const seats = /^\d{1,6}(?:\s*人)?$/.test(raw) ? parseInt(raw, 10) : null;
-      rows.push({ code, section, seats });
+      const row = { code, section, seats };
+      rows.push(row);
+      if (typeof onRow === 'function') onRow(row, tr);
     }
   }
   return { recognized, rows, problem: '' };

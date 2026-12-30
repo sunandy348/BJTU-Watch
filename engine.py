@@ -9,9 +9,12 @@ import unicodedata
 
 from playwright.sync_api import sync_playwright, Error as BrowserError
 import notify
+from edge_window import reveal_edge
 from seats import ENTRY, QUERY_URL, Tracker, now, quiet, merge, describe, render, uncovered, label
 
 PARSER = Path(__file__).with_name("collector.js").read_text(encoding="utf-8")
+HIGHLIGHT = Path(__file__).with_name("highlight.js").read_text(encoding="utf-8")
+SHOW_ALERTS = f"alerts => ({HIGHLIGHT})({PARSER}, alerts)"
 # Autocomplete may paint a read-only hint behind the editable field.
 COURSE_INPUT = ('input:is([placeholder*="课程号"],[title*="课程号"],[aria-label*="课程号"])'
                 ':not([readonly]):not(:disabled):not(.tt-hint):not([aria-hidden="true"]):visible')
@@ -222,8 +225,8 @@ class Monitor(Thread):
     def shutdown(self):
         self.stop_event.set()
 
-    def begin(self, targets, token, interval, nightly):
-        self.commands.put((targets, token, interval, nightly))
+    def begin(self, targets, token, interval, nightly, *, show_edge=True):
+        self.commands.put((targets, token, interval, nightly, show_edge))
 
     def run(self):
         try:
@@ -264,7 +267,7 @@ class Monitor(Thread):
                         continue
                     raise
                 try:
-                    targets, token, interval, nightly = self.commands.get_nowait()
+                    targets, token, interval, nightly, show_edge = self.commands.get_nowait()
                 except Empty:
                     continue
                 try:
@@ -289,7 +292,7 @@ class Monitor(Thread):
                     self.emit("ready", error)
                     continue
                 self.emit("active", f"后台运行中，每轮间隔 {interval} 秒。请保持专用 Edge 打开，可以最小化。")
-                self.loop(pages, targets, token, interval, nightly, first)
+                self.loop(pages, targets, token, interval, nightly, first, show_edge=show_edge)
                 if not stop.is_set():
                     self.emit("ready", "监控已停。专用 Edge 仍保留，请在该窗口查看提示。")
         finally:
@@ -319,11 +322,32 @@ class Monitor(Thread):
                 self.emit("log", f"{code}　读到 {len(values)} 个课堂，其中 {available} 个有本科名额。")
         return merge(rows, targets)
 
-    def loop(self, pages, targets, token, interval, nightly, first):
+    def show_available(self, page, alerts):
+        # Only the original query tab, on its Playwright thread. Never navigate
+        # or submit another search just to show results from an earlier page.
+        try:
+            ensure_query(page)
+            if self.stop_event.is_set():
+                return
+            foreground = reveal_edge(page)
+            if not foreground:
+                self.emit("log", "未能确认专用 Edge 已在前台，请从任务栏打开查询页。")
+            ensure_query(page)
+            items = [dict(code=code, section=section, seats=n)
+                     for (code, section), n in sorted(alerts.items())]
+            if not page.evaluate(SHOW_ALERTS, items):
+                self.emit("log", "当前页面无法标记空位，请查看运行记录。")
+        except Halt as exc:
+            self.emit("log", str(exc))
+        except Exception as exc:
+            # An optional browser effect must not suppress the WeChat alert.
+            self.emit("log", f"Edge 提醒未完成（{type(exc).__name__}），请查看运行记录。")
+
+    def loop(self, pages, targets, token, interval, nightly, first, *, show_edge=True):
         tracker = Tracker()
-        # Desktop notifications are local. Their delivery does not depend on a
-        # PushPlus acknowledgement or a subsequent retry.
-        desktop = Tracker()
+        # The desktop popup and Edge share one local alert per round, even
+        # when PushPlus must retry on later rounds.
+        local = Tracker()
         stop = self.stop_event
         known = set(first)
         failures = push_failures = 0
@@ -358,10 +382,12 @@ class Monitor(Thread):
                     failures = 0
                 if values:
                     self.emit("log", describe(values))
-                local_alerts = desktop.observe(values)
+                local_alerts = local.observe(values)
                 if local_alerts and not stop.is_set():
                     self.emit("desktop", local_alerts)
-                    desktop.accept(local_alerts)
+                    local.accept(local_alerts)
+                    if show_edge and pages and not stop.is_set():
+                        self.show_available(pages[0][0], local_alerts)
                 alerts = tracker.observe(values)
                 if alerts and not stop.is_set():
                     try:

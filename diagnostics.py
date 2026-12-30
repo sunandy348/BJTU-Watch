@@ -2,7 +2,8 @@
 import ssl
 from threading import Event
 from playwright.sync_api import sync_playwright
-from engine import PARSER, COURSE_INPUT, QUERY_LABEL, query_tab, query_course, Halt, ENTRY, QUERY_URL, is_query
+from engine import (PARSER, SHOW_ALERTS, COURSE_INPUT, QUERY_LABEL, query_tab, query_course,
+                    Halt, ENTRY, QUERY_URL, is_query)
 from seats import DEFAULT, parse_targets, Tracker, merge, demo
 from notify import validate_token
 
@@ -44,6 +45,23 @@ def run():
             assert page.evaluate(PARSER)["rows"] == [
                 dict(code="A121063B", section="01", seats=0),
                 dict(code="A124009B", section="03", seats=2)]
+            # Highlight only the matching open section. A previous query's
+            # result must be clearly separate and never alter the school table.
+            before = page.content()
+            assert page.evaluate(SHOW_ALERTS, [
+                dict(code="A121063B", section="01", seats=1),  # already full
+                dict(code="A124009B", section="03", seats=2),
+                dict(code="A124009B", section="3", seats=1),
+                dict(code="A121063B", section="02", seats=4)])
+            assert page.locator("tr").evaluate_all(
+                "rows => rows.map(row => row.getAnimations().length)") == [0, 0, 1]
+            panel = page.locator("#bjtu-watch-alert")
+            assert panel.locator("li").all_text_contents() == [
+                "A124009B 3 班余 1 人", "A121063B 02 班余 4 人"]
+            assert page.evaluate(PARSER)["rows"][1]["seats"] == 2
+            panel.get_by_role("button", name="关闭提醒").click(timeout=3000)
+            assert not page.evaluate("document.getAnimations().length")
+            assert page.content() == before
             # Offline browser: all navigation is intercepted and served locally.
             form = """<form method="post"><input name="course" placeholder="课程号">
                       <button>查询</button></form>"""
