@@ -1,0 +1,28 @@
+# Personal configuration, sessions and credentials
+courses.json
+courses.json.tmp
+.env
+.env.*
+*.log
+*.har
+storage_state*.json
+auth.json
+cookies*.json
+playwright/.auth/
+browser-profile/
+
+# Local development and release packaging
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.idea/
+.vscode/
+build/
+dist/
+*.spec
+*.exe
+*.zip
+Thumbs.db
+.DS_Store
