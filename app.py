@@ -1,4 +1,5 @@
 """北交大本科课余量提醒。启动时不访问网络。"""
+import ctypes
 import os
 import sys
 import json
@@ -10,8 +11,9 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 import notify
+from desktop import DesktopPopup
 from engine import Monitor
-from seats import DEFAULT, parse_targets, label, demo, now
+from seats import DEFAULT, parse_targets, label, demo, describe, now
 
 BASE = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 CONFIG = BASE / "courses.json"
@@ -39,9 +41,10 @@ def box(parent, color=WHITE, x=0, y=0):
 class App:
     def __init__(self, root):
         self.root = root
-        root.title("课余量提醒  ·  北交大本科 2.2")
+        root.title("课余量提醒  ·  北交大本科 2.3")
         root.configure(bg=BG, padx=21, pady=14)
         self.q = queue.Queue()
+        self.popup = DesktopPopup(root)
         self.worker = None
         self.closing = False
         self.testing = False
@@ -61,7 +64,7 @@ class App:
         top = box(root, BG)
         top.pack(fill="x", pady=(0, 10))
         line(top, "课余量提醒", 19, bold=True).pack(side="left")
-        line(top, "北交大本科  /  2.2", 10, SUB).pack(side="left", padx=12, anchor="s", pady=5)
+        line(top, "北交大本科  /  2.3", 10, SUB).pack(side="left", padx=12, anchor="s", pady=5)
         self.badge = line(top, "未启动", 10, GREEN, True, padx=12, pady=5)
         self.badge.configure(bg=LIGHT)
         self.badge.pack(side="right")
@@ -84,7 +87,8 @@ class App:
         self.save_button = button(controls, "保存设置", self.save)
         self.save_button.pack(side="left")
         button(controls, "离线预览", self.preview).pack(side="left", padx=7)
-        line(right, "微信提醒", 12, bold=True).pack(anchor="w")
+        button(controls, "测试弹窗", self.test_popup).pack(side="left")
+        line(right, "微信与桌面提醒", 12, bold=True).pack(anchor="w")
         line(right, "PushPlus 个人消息令牌，仅本次运行使用。", 9, SUB).pack(anchor="w")
         self.secret = tk.Entry(right, font=("Consolas", 12), width=25, relief="flat",
                                show="*", bg="#f4f8fb", fg=INK)
@@ -132,7 +136,7 @@ class App:
         self.logs.configure(yscrollcommand=scroll.set)
         scroll.pack(side="right", fill="y")
         self.logs.pack(side="left", fill="both", expand=True)
-        self.log("尚未联网。可先离线预览消息，再测试微信。修改课程后请保存设置。")
+        self.log("监控时会同时弹窗和发送微信。可先点「测试弹窗」查看右下角示例，测试不联网。")
         self.update("idle")
         root.update_idletasks()
         root.minsize(max(690, root.winfo_reqwidth()), root.winfo_reqheight() - 52)
@@ -194,8 +198,21 @@ class App:
         except ValueError as exc:
             self.log(str(exc))
 
-    def emit(self, kind, text):
-        self.q.put((kind, text))
+    def emit(self, kind, payload):
+        self.q.put((kind, payload))
+
+    def show_popup(self, alerts, *, test=False):
+        try:
+            shown = self.popup.show(alerts, test=test)
+        except (tk.TclError, OSError, ctypes.ArgumentError):
+            self.popup.dismiss()
+            self.log("无法显示桌面弹窗，请查看运行记录。")
+            return
+        if test and not shown:
+            self.log("当前正在显示真实余量提醒，请稍后再测试。")
+
+    def test_popup(self):
+        self.show_popup({("DEMO101", "01"): 2, ("DEMO102", "03"): 1}, test=True)
 
     def test(self):
         try:
@@ -253,6 +270,7 @@ class App:
             self.log("正在停止，等待当前操作结束。")
 
     def close(self):
+        self.popup.dismiss()
         if self.worker and self.worker.is_alive():
             self.closing = True
             self.stop()
@@ -262,6 +280,11 @@ class App:
     def pump(self):
         while not self.q.empty():
             kind, text = self.q.get_nowait()
+            if kind == "desktop":
+                if not self.closing:
+                    self.log("新空位  " + describe(text))
+                    self.show_popup(text)
+                continue
             if text:
                 self.log(text)
             if kind == "test":

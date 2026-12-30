@@ -321,6 +321,9 @@ class Monitor(Thread):
 
     def loop(self, pages, targets, token, interval, nightly, first):
         tracker = Tracker()
+        # Desktop notifications are local. Their delivery does not depend on a
+        # PushPlus acknowledgement or a subsequent retry.
+        desktop = Tracker()
         stop = self.stop_event
         known = set(first)
         failures = push_failures = 0
@@ -355,6 +358,10 @@ class Monitor(Thread):
                     failures = 0
                 if values:
                     self.emit("log", describe(values))
+                local_alerts = desktop.observe(values)
+                if local_alerts and not stop.is_set():
+                    self.emit("desktop", local_alerts)
+                    desktop.accept(local_alerts)
                 alerts = tracker.observe(values)
                 if alerts and not stop.is_set():
                     try:
